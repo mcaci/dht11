@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DHT11 monitor</title>
+<style>
+body{font-family:sans-serif;max-width:860px;margin:1em auto;padding:0 1em}
+.cur{display:flex;gap:2em;font-size:2em}
+form{margin:1em 0;display:flex;gap:.5em;flex-wrap:wrap;align-items:end}
+canvas{width:100%;height:260px;border:1px solid #ccc;margin-bottom:1em}
+small{color:#666}
+</style>
+</head>
+<body>
+<h1>DHT11 monitor</h1>
+<div class="cur"><div>🌡 <span id="t">–</span> °C</div><div>💧 <span id="h">–</span> %</div></div>
+<small id="when"></small>
+<form id="f">
+<label>From<br><input type="datetime-local" id="from"></label>
+<label>To<br><input type="datetime-local" id="to"></label>
+<button>Plot</button>
+</form>
+<small id="msg"></small>
+<h3>Temperature (°C)</h3><canvas id="ct"></canvas>
+<h3>Humidity (%)</h3><canvas id="ch"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const local=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+
+async function latest(){
+  try{
+    const d=await (await fetch('/api/latest')).json();
+    if(d.t===undefined)return;
+    $('t').textContent=(d.c/10).toFixed(1);
+    $('h').textContent=(d.h/10).toFixed(1);
+    $('when').textContent='measured '+new Date(d.t*1000).toLocaleString();
+  }catch(e){}
+}
+
+function plot(cv,ts,vs,color){
+  const dpr=window.devicePixelRatio||1;
+  const W=cv.width=cv.clientWidth*dpr, H=cv.height=cv.clientHeight*dpr;
+  const g=cv.getContext('2d');
+  g.scale(dpr,dpr);
+  const w=W/dpr,h=H/dpr,L=50,R=10,T=10,B=30;
+  g.clearRect(0,0,w,h);
+  g.font='11px sans-serif';g.fillStyle='#444';g.strokeStyle='#ddd';
+  if(!ts.length){g.fillText('no data',L,h/2);return}
+  let lo=Math.min(...vs),hi=Math.max(...vs);
+  if(hi-lo<1){lo-=.5;hi+=.5}
+  const pad_=(hi-lo)*.1;lo-=pad_;hi+=pad_;
+  const t0=ts[0],t1=ts[ts.length-1]||t0+1,span=Math.max(t1-t0,1);
+  const x=t=>L+(t-t0)/span*(w-L-R), y=v=>h-B-(v-lo)/(hi-lo)*(h-T-B);
+  for(let i=0;i<=4;i++){
+    const v=lo+(hi-lo)*i/4;
+    g.beginPath();g.moveTo(L,y(v));g.lineTo(w-R,y(v));g.stroke();
+    g.fillText(v.toFixed(1),4,y(v)+4);
+  }
+  for(let i=0;i<=4;i++){
+    const t=t0+span*i/4,d=new Date(t*1000);
+    g.textAlign=i==0?'left':i==4?'right':'center';
+    g.fillText(span>86400*2?pad(d.getMonth()+1)+'/'+pad(d.getDate())+' '+pad(d.getHours())+':00':pad(d.getHours())+':'+pad(d.getMinutes()),x(t),h-12);
+  }
+  g.textAlign='left';
+  g.strokeStyle=color;g.lineWidth=2;g.beginPath();
+  ts.forEach((t,i)=>i?g.lineTo(x(t),y(vs[i])):g.moveTo(x(t),y(vs[i])));
+  g.stroke();g.lineWidth=1;
+  if(ts.length==1){g.fillStyle=color;g.fillRect(x(t0)-2,y(vs[0])-2,4,4)}
+}
+
+async function load(){
+  const f=Math.floor(new Date($('from').value).getTime()/1000);
+  const t=Math.floor(new Date($('to').value).getTime()/1000);
+  const d=await (await fetch('/api/data?from='+f+'&to='+t)).json();
+  $('msg').textContent=d.t.length+' points';
+  plot($('ct'),d.t,d.c.map(v=>v/10),'#d33');
+  plot($('ch'),d.t,d.h.map(v=>v/10),'#36c');
+}
+
+$('f').onsubmit=e=>{e.preventDefault();load()};
+const now=new Date();
+$('to').value=local(now);
+$('from').value=local(new Date(now-24*3600*1000));
+latest();setInterval(latest,30000);load();
+</script>
+</body>
+</html>
